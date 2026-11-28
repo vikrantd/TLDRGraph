@@ -900,6 +900,7 @@ kbd {
 }
 
 .code-panel {
+  flex-shrink: 0;
   border-radius: 9px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-code);
