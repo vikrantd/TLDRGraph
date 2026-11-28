@@ -1,0 +1,157 @@
+schema_version: 2
+subsystems:
+  - id: tldrgraph
+    name: TLDRGraph Core & Visualizer
+    description: Hybrid SQLite FTS5 + Model2Vec file search engine, Antigravity workflow sync, and standalone multi-flow visualizer
+    paths:
+      - tldrgraph
+      - scripts
+      - benchmarks
+
+layers:
+  - id: entry
+    name: CLI & Agent Entry Points
+    order: 1
+    description: Click CLI commands and Antigravity skill/contract installer
+  - id: service
+    name: Graph Compiler & Flow Discovery
+    order: 2
+    description: Workspace scanner, static multi-language parser, dependency linker, and flow builder
+  - id: data
+    name: Hybrid Search & Snapshot State
+    order: 3
+    description: SQLite FTS5 + Model2Vec dense slice retriever, RRF ranker, and JSON/YAML state models
+  - id: api
+    name: Multi-Flow Visualizer & Live Server
+    order: 4
+    description: Standalone zero-CDN HTML bundler, payload transformer, and local source HTTP server
+  - id: infra
+    name: Shared Paths, Tokenizers & Rules
+    order: 5
+    description: Identifier/path sub-tokenizers, ignore rules, and canonical state paths
+
+modules:
+  tldrgraph/cli.py: "Click CLI entry point providing init, query, flows, layers, status, ui, install, and doctor."
+  tldrgraph/engine.py: "Workspace orchestrator coordinating parsing, edge linking, hybrid indexing, dirty-hash tracking, and agent_brief.json."
+  tldrgraph/hybrid_search.py: "Sub-2ms hybrid file search fusing 4-field SQLite FTS5 BM25, content-hash cached Model2Vec slices, RRF, and 1-hop graph boost."
+  tldrgraph/embedder.py: "In-process embedding pool preferring Model2Vec potion-retrieval-32M with FastEmbed and zero-model fallbacks."
+  tldrgraph/code_parser.py: "Static AST and regex parser extracting module docstrings, symbols, line ranges, imports, and HTTP route/fetch seams."
+  tldrgraph/edge_linker.py: "Cross-file import resolver, client-to-route HTTP seam linker, and cross-subsystem edge aggregator."
+  tldrgraph/auto_flows.py: "Monorepo subsystem grouper (collapsing clone folders) and bounded 3-to-6 step deterministic flow synthesizer."
+  tldrgraph/graph_model.py: "Loader, validator, and line-range enricher for .tldrgraph/architecture.yaml and .tldrgraph/graph.json."
+  tldrgraph/agent_sync.py: "Antigravity-native installer managing AGENTS.md, .agents/skills/tldrgraph-init/SKILL.md, AGENT_CONTRACT.md, and .gitignore."
+  tldrgraph/tokenizer.py: "CamelCase, snake_case, path, and HTTP route sub-tokenizer plus safe FTS5 query builder."
+  tldrgraph/ignore_rules.py: "Fast source file walker filtering vendored, build, backup, and minified directories."
+  tldrgraph/paths.py: "Canonical path helpers for .tldrgraph state artifacts."
+  tldrgraph/visualizer/payload.py: "Transforms graph snapshots into bounded subsystem, swimlane, flow, and code-preview payloads."
+  tldrgraph/visualizer/render.py: "Compiles zero-CDN TLDRGRAPH_VISUALIZER.html and serves live repository files over /__api/file."
+  tldrgraph/visualizer/palette.py: "High-contrast semantic color tokens for layers and subsystems."
+
+flows:
+  - id: hybrid_file_query
+    title: Hybrid File Search Query Flow
+    subsystem_id: tldrgraph
+    category: Retrieval
+    summary: Sub-2ms file localization combining SQLite FTS5 multi-field BM25, Model2Vec static embeddings, RRF, and 1-hop graph boost.
+    steps:
+      - id: q1
+        title: Parse CLI Query
+        file: tldrgraph/cli.py
+        symbol: query
+        summary: Accepts natural-language or identifier query and invokes TLDRGraphEngine.query_files.
+      - id: q2
+        title: Open Search Index
+        file: tldrgraph/engine.py
+        symbol: TLDRGraphEngine
+        summary: Ensures .tldrgraph/search.db exists (auto-scanning if missing) and opens HybridFileSearcher.
+      - id: q3
+        title: Sub-Tokenize Query
+        file: tldrgraph/tokenizer.py
+        symbol: build_fts_or_query
+        summary: Splits CamelCase, snake_case, and route paths into weighted FTS5 match tokens.
+      - id: q4
+        title: Encode Query Vector
+        file: tldrgraph/embedder.py
+        symbol: LocalEmbedder
+        summary: Encodes query into a normalized 512-d Model2Vec static retrieval vector in <0.5 ms.
+      - id: q5
+        title: Fuse BM25 + Dense + 1-Hop Graph
+        file: tldrgraph/hybrid_search.py
+        symbol: HybridFileSearcher
+        summary: Fuses FTS5 BM25 and max-slice cosine scores with RRF plus 1-hop dependency neighbor boost.
+
+  - id: repo_scan_and_index
+    title: Repository Scan & Incremental Indexing Flow
+    subsystem_id: tldrgraph
+    category: Indexing
+    summary: Walks clean source files, links imports and HTTP routes, updates changed vector slices by SHA-256, and writes graph.json.
+    steps:
+      - id: s1
+        title: Discover Clean Source Files
+        file: tldrgraph/ignore_rules.py
+        symbol: discover_source_files
+        summary: Walks repository while pruning node_modules, dist, backups, and minified bundles.
+      - id: s2
+        title: Extract Symbols, Imports & Routes
+        file: tldrgraph/code_parser.py
+        symbol: parse_source_file
+        summary: Extracts header docstrings, symbol line ranges, imports, HTTP route definitions, and fetch calls.
+      - id: s3
+        title: Link File & HTTP Seam Edges
+        file: tldrgraph/edge_linker.py
+        symbol: build_dependency_edges
+        summary: Connects local/monorepo imports and matches frontend fetch calls to backend route owners.
+      - id: s4
+        title: Update Cached Hybrid Index
+        file: tldrgraph/hybrid_search.py
+        symbol: HybridFileSearcher
+        summary: Re-encodes only modified file slices by SHA-256 hash and updates SQLite FTS5 tables.
+      - id: s5
+        title: Persist Snapshot & Agent Brief
+        file: tldrgraph/engine.py
+        symbol: TLDRGraphEngine
+        summary: Saves .tldrgraph/graph.json and writes .tldrgraph/agent_brief.json for Antigravity curation.
+
+  - id: antigravity_incremental_curation
+    title: Antigravity Architecture Curation & Drift Check
+    subsystem_id: tldrgraph
+    category: Agent Workflow
+    summary: How Antigravity authors .tldrgraph/architecture.yaml and detects subsequent code edits via SHA-256 file hashes.
+    steps:
+      - id: a1
+        title: Install Antigravity Skill & Contract
+        file: tldrgraph/agent_sync.py
+        symbol: install_agent_files
+        summary: Writes AGENTS.md, .agents/skills/tldrgraph-init/SKILL.md, AGENT_CONTRACT.md, and .gitignore rules.
+      - id: a2
+        title: Load & Validate Architecture Spec
+        file: tldrgraph/graph_model.py
+        symbol: validate_and_enrich_flows
+        summary: Validates every flow step against real repository files and attaches exact symbol line ranges.
+      - id: a3
+        title: Detect Added or Modified Files
+        file: tldrgraph/engine.py
+        symbol: TLDRGraphEngine
+        summary: Compares live file SHA-256 hashes against graph.json to flag dirty files needing spec updates.
+
+  - id: multi_flow_visualizer_compile
+    title: Standalone Visualizer Build & Live Source Server
+    subsystem_id: tldrgraph
+    category: Visualization
+    summary: Compiles zero-CDN multi-flow HTML and serves live full-file source reading on localhost.
+    steps:
+      - id: v1
+        title: Prepare Scoped Visualizer Payload
+        file: tldrgraph/visualizer/payload.py
+        symbol: prepare_visualizer_data
+        summary: Formats subsystems, semantic layer colors, module previews, and isolated flow DAGs.
+      - id: v2
+        title: Bundle Zero-CDN HTML
+        file: tldrgraph/visualizer/render.py
+        symbol: generate_visualizer_html
+        summary: Inlines CSS, JS, and escaped JSON into .tldrgraph/TLDRGRAPH_VISUALIZER.html.
+      - id: v3
+        title: Serve Live Files Over Localhost
+        file: tldrgraph/visualizer/render.py
+        symbol: serve_visualizer
+        summary: Serves the UI and path-jailed repository files via /__api/file?path= for full-file inspection.

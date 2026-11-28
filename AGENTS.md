@@ -1,42 +1,30 @@
 <!-- BEGIN TLDRGRAPH -->
 ## TLDRGraph
 
-This repository is mapped into architectural layers designed from its own source,
-with per-symbol intents you can search and trace.
+This repository uses **TLDRGraph** for fast hybrid file localization and readable, multi-flow architecture graphs.
 
-### ⛔ FORBIDDEN TOOL BEHAVIORS
-- **DO NOT use `grep_search`, `ripgrep`, or `find_by_name` as your primary discovery tool.** Blind text searching is strictly prohibited for codebase exploration, feature lookup, and understanding component flows.
-- **DO NOT guess symbol locations or execution paths.**
-
-### ✅ MANDATORY FIRST-STEP PROTOCOL
-Whenever the user asks where a feature lives, how a component works, or what a symbol connects to, your first tool call MUST be `run_command` with one of the following:
+### 1. Fast File Lookup (Hybrid Search)
+Before blind text searching, check relevant files in `<2 ms` using hybrid BM25 + dense vector search:
 
 ```bash
-tldrgraph query "<feature in plain English>"   # semantic search + end-to-end flow
-tldrgraph trace "<Source>" "<Target>"          # exact path between two symbols
-tldrgraph layers                               # node counts per layer
-tldrgraph dead-code                            # review candidates, never a delete list
+tldrgraph query "<feature, bug, route, or symbol>"
+tldrgraph status
 ```
 
-**Discovery Pattern**:
-1. Run `tldrgraph query "<query>"` or `tldrgraph trace "<from>" "<to>"` to identify the exact file, layer, and line range.
-2. Use `view_file` on the target file path returned by TLDRGraph to inspect the code.
+Then open the returned file paths directly to read the implementation.
 
-Those are read-only and never trigger enrichment.
+### 2. Building or Updating the Graph (Antigravity Agent Workflow)
+Run:
 
-**To build or refresh the graph**, run `tldrgraph init`. It automatically handles
-layer design, extraction, source-aware enrichment in 200-node batches, and dense
-embeddings when a supported agent CLI is available. If it prints a `NEXT ACTION`
-fallback, follow that handoff without guessing from symbol names.
+```bash
+tldrgraph init
+```
 
-Full workflow: `.claude/commands/tldrgraph-init.md` (identical copies live in every
-other agent directory). Schema: `.tldrgraph/AGENT_CONTRACT.md`.
-
-`tldrgraph dead-code` lists **review candidates, not confirmed dead code**.
-`unreviewed` means "not enough evidence to conclude" and is never removable.
+- `tldrgraph init` scans source files, builds `.tldrgraph/search.db`, writes `.tldrgraph/agent_brief.json` (showing subsystems, hub modules, and any new/modified files), and compiles `.tldrgraph/TLDRGRAPH_VISUALIZER.html`.
+- When `.tldrgraph/architecture.yaml` is missing or `tldrgraph status` reports dirty/new files, read the real source files and create/update `.tldrgraph/architecture.yaml` (subsystems, layers, 1-sentence module summaries, and separate 3–8 step end-to-end Flows), then re-run `tldrgraph init`.
+- Full schema: `.tldrgraph/AGENT_CONTRACT.md` · Skill: `.agents/skills/tldrgraph-init/SKILL.md`.
 
 ## Code Quality & Architectural Standards
-- **File Length Limit**: Every source file in `tldrgraph/` must be strictly under 400 lines. Split large modules into cohesive sub-units.
-- **Function Complexity**: Functions and methods must be focused (<= 50 lines) with low cyclomatic complexity (<= 15).
-- **Modularity & Re-exports**: Keep modules decoupled; preserve backwards compatibility with top-level package re-exports.
+- **File Length Limit**: Every source file in `tldrgraph/` must be strictly under 400 lines.
+- **Function Complexity**: Functions and methods must be focused (`<= 50` lines) with cyclomatic complexity `<= 15`.
 <!-- END TLDRGRAPH -->

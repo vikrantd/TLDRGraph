@@ -85,9 +85,8 @@ Thumbs.db
 !.vscode/extensions.json
 
 # BEGIN TLDRGRAPH
-# TLDRGraph analysis state. Generated artifacts are ignored; the agent
-# contract and layer map are committed so the whole team shares them.
+# TLDRGraph generated state (architecture.yaml and AGENT_CONTRACT.md stay committable)
 .tldrgraph/*
+!.tldrgraph/architecture.yaml
 !.tldrgraph/AGENT_CONTRACT.md
-!.tldrgraph/layers.config.yaml
 # END TLDRGRAPH

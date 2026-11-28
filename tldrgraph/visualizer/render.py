@@ -1,26 +1,24 @@
 """
-Standalone HTML assembly.
-
-The markup, styling and canvas application live as plain files under
-``assets/`` so they stay readable (and lintable) on their own; this module only
-inlines them, together with the JSON payload, into a single zero-dependency
-HTML file.
+Standalone HTML compiler and local live-source server for TLDRGraph Visualizer.
 """
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import re
-from typing import Any, Dict, List
+import socketserver
+import threading
+from typing import Any, Dict, List, Optional
+import urllib.parse
+import webbrowser
 
-
-from .data import prepare_visualizer_data
-from .palette import build_layers_config
+from ..paths import visualizer_path
+from .palette import style_layers
+from .payload import prepare_visualizer_data
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
-
-OUTPUT_FILENAME = "TLDRGRAPH_VISUALIZER.html"
 
 
 def _read_asset(name: str) -> str:
@@ -28,8 +26,7 @@ def _read_asset(name: str) -> str:
         return f.read()
 
 
-def _json_for_script(payload: Any) -> str:
-    """Serializes ``payload`` so it can be embedded safely inside a script tag."""
+def _safe_json(payload: Any) -> str:
     return (
         json.dumps(payload, separators=(",", ":"))
         .replace("</script>", "<\\/script>")
@@ -37,36 +34,86 @@ def _json_for_script(payload: Any) -> str:
     )
 
 
-def render_html(data: Dict[str, Any], layers_config: List[Dict[str, Any]]) -> str:
-
-    """Inlines visualizer data, styles and app code into the standalone shell."""
+def render_html(data: Dict[str, Any], layers_config: Optional[List[Dict[str, Any]]] = None) -> str:
+    """Inline CSS, JS, and graph JSON into a zero-CDN standalone HTML page."""
     template = _read_asset("index.html")
+    layers = layers_config if layers_config is not None else style_layers(data.get("layers") or [])
     replacements = {
-        "/*__STYLES__*/": _read_asset("app.css"),
-        "/*__DATA_JSON__*/": _json_for_script(data),
-        "/*__LAYERS_JSON__*/": _json_for_script(layers_config),
-        "/*__SOURCEVIEW_JS__*/": _read_asset("sourceview.js"),
+        "/*__STYLES__*/": _read_asset("style.css"),
+        "/*__DATA_JSON__*/": _safe_json(data),
+        "/*__LAYERS_JSON__*/": _safe_json(layers),
         "/*__APP_JS__*/": _read_asset("app.js"),
     }
-    pattern = re.compile("|".join(re.escape(k) for k in replacements.keys()))
+    pattern = re.compile("|".join(re.escape(k) for k in replacements))
     return pattern.sub(lambda m: replacements[m.group(0)], template)
 
 
-
 def generate_visualizer_html(root_dir: str = ".") -> str:
-    """
-    Builds the clustered free-flowing canvas visualizer and writes
-    ``.tldrgraph/TLDRGRAPH_VISUALIZER.html``. Returns the written path.
-    """
-    root_dir = os.path.abspath(root_dir)
-    out_dir = os.path.join(root_dir, ".tldrgraph")
-    os.makedirs(out_dir, exist_ok=True)
-    html_path = os.path.join(out_dir, OUTPUT_FILENAME)
+    """Compile `.tldrgraph/TLDRGRAPH_VISUALIZER.html` and return its absolute path."""
+    root = os.path.abspath(root_dir)
+    out_path = visualizer_path(root)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    data = prepare_visualizer_data(root)
+    html = render_html(data, data.get("layers"))
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(html)
+    return out_path
 
-    data = prepare_visualizer_data(root_dir)
-    layers_config = build_layers_config(root_dir)
 
-    with open(html_path, "w", encoding="utf-8") as f:
-        f.write(render_html(data, layers_config))
+def _make_handler(root: str, html_path: str):
+    class VisualizerHTTPHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            pass
 
-    return html_path
+        def _send(self, code: int, body: bytes, content_type: str) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            if parsed.path in ("/", "/index.html", "/.tldrgraph/TLDRGRAPH_VISUALIZER.html"):
+                with open(html_path, "rb") as f:
+                    self._send(200, f.read(), "text/html; charset=utf-8")
+                return
+
+            if parsed.path == "/__api/file":
+                qs = urllib.parse.parse_qs(parsed.query)
+                rel = (qs.get("path") or [""])[0].lstrip("/")
+                target = os.path.abspath(os.path.join(root, rel))
+                if not (target.startswith(root + os.sep) and os.path.isfile(target)):
+                    self._send(404, b'{"error":"file not found"}', "application/json")
+                    return
+                try:
+                    with open(target, "r", encoding="utf-8", errors="replace") as f:
+                        content = f.read()
+                    payload = json.dumps({"path": rel, "content": content}).encode("utf-8")
+                    self._send(200, payload, "application/json; charset=utf-8")
+                except OSError as exc:
+                    err = json.dumps({"error": str(exc)}).encode("utf-8")
+                    self._send(500, err, "application/json")
+                return
+
+            self._send(404, b"Not found", "text/plain; charset=utf-8")
+
+    return VisualizerHTTPHandler
+
+
+def serve_visualizer(root_dir: str, html_path: str, port: int = 8777, open_browser: bool = True) -> None:
+    """Serve visualizer and live repository files over `http://127.0.0.1:<port>`."""
+    root = os.path.abspath(root_dir)
+    handler_cls = _make_handler(root, os.path.abspath(html_path))
+    socketserver.TCPServer.allow_reuse_address = True
+    httpd = socketserver.TCPServer(("127.0.0.1", port), handler_cls)
+    url = f"http://127.0.0.1:{port}/"
+    if open_browser:
+        threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()

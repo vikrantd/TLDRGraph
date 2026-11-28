@@ -1,10 +1,20 @@
 """
-TLDRGraph: Token-Efficient Hybrid Code Flow & Semantic Navigation Engine (Dynamic Multi-Layer)
+TLDRGraph: Fast Hybrid Code File Search & Readable Multi-Flow Architecture Graphs.
 """
 
-__version__ = "0.2.0"
+from __future__ import annotations
 
-# Imported for its import-time side effect: it pins graphify's output directory
-# inside .tldrgraph/ before graphify can be imported and read the default. See
-# tldrgraph.paths.pin_graphify_output_dir.
-from . import paths as paths  # noqa: E402,F401
+__version__ = "0.3.0"
+
+from . import paths as paths  # noqa: F401
+from .embedder import LocalEmbedder  # noqa: F401
+from .engine import TLDRGraphEngine  # noqa: F401
+from .hybrid_search import HybridFileSearcher  # noqa: F401
+
+__all__ = [
+    "__version__",
+    "paths",
+    "LocalEmbedder",
+    "HybridFileSearcher",
+    "TLDRGraphEngine",
+]
