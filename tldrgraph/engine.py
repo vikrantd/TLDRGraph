@@ -195,11 +195,12 @@ class TLDRGraphEngine:
         modules: List[Dict[str, Any]],
         edges: List[Dict[str, Any]],
         subsystems: List[Dict[str, Any]],
+        raw_code_by_file: Dict[str, str],
     ) -> List[Dict[str, Any]]:
         modules_by_file = {m["file"]: m for m in modules}
         raw_flows = spec.get("flows") if isinstance(spec.get("flows"), list) and spec.get("flows") else None
         source_flows = raw_flows or discover_auto_flows(modules, edges, subsystems)
-        flows = validate_and_enrich_flows(source_flows, modules_by_file)
+        flows = validate_and_enrich_flows(source_flows, modules_by_file, raw_code_by_file)
 
         membership: Dict[str, List[str]] = defaultdict(list)
         for fl in flows:
@@ -223,7 +224,8 @@ class TLDRGraphEngine:
         modules, search_records, dirty_files, unmapped_hubs = self._build_modules(
             parsed_by_file, edges, spec, layers, subsystems, file_to_sub
         )
-        flows = self._compile_flows(spec, modules, edges, subsystems)
+        raw_code_map = {fpath: rec["raw_code"] for fpath, rec in parsed_by_file.items()}
+        flows = self._compile_flows(spec, modules, edges, subsystems, raw_code_map)
 
         searcher = HybridFileSearcher(db_path=search_db_path(self.root_dir), embedding_mode=self.embedding_mode)
         idx_stats = searcher.index_files(search_records, edges=[(e["source"], e["target"]) for e in edges])

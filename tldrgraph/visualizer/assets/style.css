@@ -18,8 +18,12 @@
   --emerald: #10b981;
   --emerald-soft: rgba(16, 185, 129, 0.14);
   --amber: #f59e0b;
-  --amber-soft: rgba(245, 158, 11, 0.16);
-  --shadow-card: 0 8px 24px rgba(2, 6, 23, 0.42);
+  --amber-soft: rgba(245, 158, 11, 0.15);
+  --rose: #f43f5e;
+  --rose-soft: rgba(244, 63, 94, 0.14);
+  --teal: #14b8a6;
+  --teal-soft: rgba(20, 184, 166, 0.14);
+  --shadow-card: 0 10px 28px rgba(2, 6, 23, 0.45);
 }
 
 [data-theme="light"] {
@@ -42,6 +46,10 @@
   --emerald-soft: rgba(5, 150, 105, 0.11);
   --amber: #d97706;
   --amber-soft: rgba(217, 119, 6, 0.12);
+  --rose: #e11d48;
+  --rose-soft: rgba(225, 29, 72, 0.1);
+  --teal: #0d9488;
+  --teal-soft: rgba(13, 148, 136, 0.1);
   --shadow-card: 0 6px 20px rgba(15, 23, 42, 0.08);
 }
 
@@ -199,7 +207,7 @@ code, pre, .mono {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  min-width: 230px;
+  min-width: 235px;
   padding: 6px 10px;
   border-radius: 8px;
   border: 1px solid var(--border-subtle);
@@ -230,6 +238,7 @@ kbd {
   color: var(--text-primary);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
 }
@@ -262,7 +271,7 @@ kbd {
 
 /* Left Rail */
 .left-rail {
-  width: 295px;
+  width: 290px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -271,7 +280,7 @@ kbd {
 }
 
 .left-rail.wide {
-  width: 320px;
+  width: 315px;
 }
 
 .rail-header {
@@ -321,7 +330,7 @@ kbd {
   width: 100%;
   text-align: left;
   padding: 10px 11px;
-  margin-bottom: 5px;
+  margin-bottom: 6px;
   border-radius: 9px;
   border: 1px solid transparent;
   background: transparent;
@@ -341,10 +350,10 @@ kbd {
 
 .flow-item-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
 }
 
 .flow-item-title {
@@ -355,10 +364,11 @@ kbd {
 
 .flow-item-steps {
   font-size: 10.5px;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--bg-elevated);
   color: var(--text-secondary);
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -371,7 +381,7 @@ kbd {
   overflow: hidden;
 }
 
-/* Flow Canvas Stage */
+/* Center Workflow Stage */
 .center-stage {
   flex: 1;
   min-width: 0;
@@ -380,18 +390,18 @@ kbd {
 }
 
 .stage-toolbar {
-  padding: 12px 16px;
+  padding: 11px 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
 }
 
 .flow-heading {
-  min-width: 0;
+  min-width: 240px;
   flex: 1;
 }
 
@@ -400,6 +410,7 @@ kbd {
   align-items: center;
   gap: 8px;
   margin-bottom: 2px;
+  flex-wrap: wrap;
 }
 
 .stage-title {
@@ -422,10 +433,97 @@ kbd {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--text-secondary);
-  min-width: 74px;
+  min-width: 72px;
   text-align: center;
 }
 
+/* Scenario Path Selector & Node Legend */
+.scenario-bar {
+  padding: 7px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.scenario-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.scenario-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-right: 2px;
+}
+
+.sc-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.14s;
+}
+
+.sc-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.sc-pill.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-strong);
+  color: var(--text-primary);
+}
+
+.sc-pill.sc-happy.active {
+  background: var(--emerald-soft);
+  border-color: var(--emerald);
+  color: var(--emerald);
+}
+
+.sc-pill.sc-guard.active {
+  background: var(--rose-soft);
+  border-color: var(--rose);
+  color: var(--rose);
+}
+
+.node-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.legend-chip {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+
+.k-trigger { background: var(--accent-soft); color: var(--accent-strong); }
+.k-decision { background: var(--amber-soft); color: var(--amber); }
+.k-step { background: var(--bg-surface); color: var(--text-secondary); border: 1px solid var(--border-subtle); }
+.k-store { background: var(--teal-soft); color: var(--teal); }
+.k-guard { background: var(--rose-soft); color: var(--rose); }
+.k-outcome { background: var(--emerald-soft); color: var(--emerald); }
+
+/* Canvas & Semantic Workflow Nodes */
 .graph-viewport {
   flex: 1;
   position: relative;
@@ -455,58 +553,92 @@ kbd {
   pointer-events: none;
 }
 
+.svg-layer.labels-layer {
+  z-index: 4;
+}
+
 .nodes-layer {
   position: relative;
+  z-index: 2;
 }
 
 .step-card {
   position: absolute;
-  width: 292px;
-  padding: 13px 14px;
+  width: 280px;
+  padding: 12px 14px;
   border-radius: 12px;
   background: var(--bg-card);
-  border: 1.5px solid var(--border-subtle);
+  border: 1.5px solid var(--border-strong);
   box-shadow: var(--shadow-card);
   cursor: pointer;
-  transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+  transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s, opacity 0.16s;
   text-align: left;
 }
 
 .step-card:hover {
-  border-color: var(--border-strong);
   transform: translateY(-2px);
+  border-color: var(--accent-strong);
+}
+
+/* Distinct Node Kinds */
+.step-card.kind-trigger {
+  border-top: 4px solid var(--accent-strong);
+}
+
+.step-card.kind-decision {
+  border-color: var(--amber);
+  background: linear-gradient(180deg, var(--amber-soft) 0%, var(--bg-card) 38%);
+}
+
+.step-card.kind-store {
+  border-left: 4px solid var(--teal);
+}
+
+.step-card.kind-guard {
+  border-color: var(--rose);
+  background: linear-gradient(180deg, var(--rose-soft) 0%, var(--bg-card) 42%);
+}
+
+.step-card.kind-outcome {
+  border-color: var(--emerald);
+  background: linear-gradient(180deg, var(--emerald-soft) 0%, var(--bg-card) 42%);
 }
 
 .step-card.active {
-  border-color: var(--accent-strong);
-  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-card);
+  box-shadow: 0 0 0 3px var(--accent-strong), var(--shadow-card);
+}
+
+.step-card.off-scenario {
+  opacity: 0.22;
 }
 
 .step-card-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 7px;
+  gap: 6px;
+  margin-bottom: 6px;
 }
 
-.step-num {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  display: inline-grid;
-  place-items: center;
-  font-size: 11.5px;
+.kind-pill {
+  font-size: 10px;
   font-weight: 700;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 5px;
+  white-space: nowrap;
 }
 
 .layer-tag {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 999px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 155px;
 }
 
 .step-card-title {
@@ -520,12 +652,15 @@ kbd {
   font-size: 11px;
   color: var(--accent-strong);
   margin-bottom: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .step-card-summary {
   font-size: 11.8px;
   color: var(--text-secondary);
-  margin-bottom: 10px;
+  margin-bottom: 9px;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -544,10 +679,6 @@ kbd {
   border: 1px solid var(--border-subtle);
   font-size: 11px;
   color: var(--text-primary);
-}
-
-.step-file-chip:hover {
-  border-color: var(--accent);
 }
 
 /* Architecture View */
@@ -870,6 +1001,7 @@ kbd {
 }
 
 .insp-summary-box {
+  flex-shrink: 0;
   padding: 10px 12px;
   border-radius: 8px;
   background: var(--bg-elevated);
@@ -919,8 +1051,8 @@ kbd {
 }
 
 .code-scroll {
-  min-height: 230px;
-  max-height: 44vh;
+  min-height: 240px;
+  max-height: 42vh;
   overflow: auto;
   padding: 8px 0;
   font-size: 11.5px;
@@ -1037,7 +1169,7 @@ kbd {
   .search-trigger {
     min-width: 150px;
   }
-  .repo-stats {
+  .repo-stats, .node-legend {
     display: none;
   }
 }

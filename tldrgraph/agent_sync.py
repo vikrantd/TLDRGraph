@@ -76,7 +76,7 @@ Write or incrementally update `<path>/.tldrgraph/architecture.yaml` with:
 1. **`subsystems`**: Distinct apps/domains in the repo (collapse repetitive template folders into one group).
 2. **`layers`**: 4–6 clean architectural layers ordered from entry/UI down to storage/infra.
 3. **`modules`**: Crisp 1-sentence plain-English summaries for important hub files (`path/to/file.ts: "What it does"`).
-4. **`flows`**: **Separate graphs for separate user/system journeys** (5–12 flows; each flow has **3 to 8 steps** with `id`, `title`, `file`, `symbol`, `summary`, and optional `edges` with `from`, `to`, `label`). Keep each flow focused so it reads in 5 seconds without spaghetti!
+4. **`flows`**: **Separate branching workflow graphs for separate user/system journeys** (5–12 workflows; 4–10 nodes each). **Never flatten real code into a single straight line**—model actual decisions (`kind: decision`), auth/budget/validation early exits (`kind: guard`), parallel calls (`kind: parallel`), fallbacks/loops (`kind: retry`), storage writes (`kind: store`), and final results (`kind: outcome`), plus named `scenarios` so readers can click through each execution path!
 
 ## Step 3: Re-compile & Verify
 Run:
@@ -131,38 +131,47 @@ modules:
 
 flows:
   - id: llm_gateway_request
-    title: Metered LLM Completion Flow
+    title: Metered LLM Completion & Failover Workflow
     subsystem_id: server
-    category: AI Runtime
-    summary: How a user assistant pod calls an LLM through Krut without ever holding provider API keys.
+    category: AI Governance
+    summary: Authenticates pod runtime keys, enforces monthly USD group budgets, and streams completions with provider failover.
     steps:
       - id: s1
-        title: Validate Runtime Key
+        kind: trigger
+        title: Receive Completion Request
         file: krut-ai/apps/server/src/routes/llm.ts
         symbol: llmRoutes
-        summary: Verifies Bearer krut_ key hash against active user runtime in Postgres.
+        summary: Pod sends POST /llm/v1/chat/completions with Bearer krut_ key.
       - id: s2
-        title: Check Group Budget & Catalog
+        kind: decision
+        title: Within Monthly Group Quota?
         file: krut-ai/apps/server/src/lib/budget.ts
         symbol: budgetFor
-        summary: Checks monthly USD spend against group quota and resolves allowed model fallback chain.
+        summary: Checks cached monthly USD spend against group monthlyBudgetUsd cap.
       - id: s3
-        title: Stream & Meter Usage
+        kind: guard
+        title: Return Budget Limit Notice
+        file: krut-ai/apps/server/src/routes/llm.ts
+        pattern: if (budget.exceeded)
+        summary: Records 402 usage row and returns polite assistant notice so Hermes stops cleanly.
+      - id: s4
+        kind: outcome
+        title: Stream SSE & Meter Cost
         file: krut-ai/apps/server/src/routes/llm.ts
         symbol: tapUsage
-        summary: Streams SSE chunks back to Hermes while recording prompt/completion tokens and cost in llmUsage.
+        summary: Streams SSE tokens and records prompt/completion cost in llmUsage.
     edges:
-      - from: s1
-        to: s2
-        label: active user
-      - from: s2
-        to: s3
-        label: within budget
+      - { from: s1, to: s2, label: "active user", kind: "yes" }
+      - { from: s2, to: s3, label: "exceeded", kind: "guard" }
+      - { from: s2, to: s4, label: "within quota", kind: "yes" }
+    scenarios:
+      - { id: happy, title: "Happy Path (Stream & Meter)", kind: "happy", steps: [s1, s2, s4] }
+      - { id: over_budget, title: "Over Monthly Budget", kind: "guard", steps: [s1, s2, s3] }
 ```
 
 ## Rules for High-Clarity Graphs
-1. **Read real code first**: Every `file` in `flows` and `modules` must exist in the repository.
-2. **One flow = one clear story**: Keep each flow between **3 and 8 steps**. Split distinct features into separate flows instead of merging everything into one giant diagram.
+1. **Read real code first**: Every `file` in `flows` and `modules` must exist in the repository; use `symbol` or `pattern` to anchor exact lines.
+2. **Model real branches, never fake straight lines**: Include real `decision` splits, `guard` rejections, `parallel` fan-out/merge legs, and `retry` fallbacks while keeping each workflow focused (4–10 nodes).
 3. **Incremental updates**: Run `tldrgraph status` to see `added_files`, `modified_files`, and `removed_files` since the last build, and update only affected modules/flows.
 """
 

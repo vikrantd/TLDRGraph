@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TLDRGraph — Multi-Flow Code Visualizer</title>
+  <title>TLDRGraph — Interactive Workflow &amp; Architecture Visualizer</title>
   <style>/*__STYLES__*/</style>
 </head>
 <body>
@@ -13,7 +13,7 @@
       <div class="brand-meta">
         <div class="brand-title-row">
           <h1 id="repoTitle" class="repo-title">Repository</h1>
-          <span id="specBadge" class="badge badge-teal">Multi-Flow</span>
+          <span id="specBadge" class="badge badge-teal">Curated Spec</span>
         </div>
         <p id="repoStats" class="repo-stats">Loading architecture snapshot...</p>
       </div>
@@ -21,7 +21,7 @@
 
     <nav class="main-tabs" role="tablist" aria-label="Visualizer Views">
       <button type="button" class="main-tab active" role="tab" aria-selected="true" data-view="flows" id="tab-flows">
-        <span>Flows</span>
+        <span>Workflows</span>
         <span id="countFlows" class="tab-pill">0</span>
       </button>
       <button type="button" class="main-tab" role="tab" aria-selected="false" data-view="arch" id="tab-arch">
@@ -35,8 +35,8 @@
     </nav>
 
     <div class="topbar-actions">
-      <button type="button" id="openSearchBtn" class="search-trigger" aria-label="Quick search files, flows, and symbols">
-        <span class="search-trigger-label">Jump to file, flow, symbol...</span>
+      <button type="button" id="openSearchBtn" class="search-trigger" aria-label="Quick search files, workflows, and symbols">
+        <span class="search-trigger-label">Jump to file, workflow, symbol...</span>
         <kbd>/</kbd>
       </button>
       <button type="button" id="themeToggleBtn" class="icon-btn" aria-label="Toggle dark or light theme" title="Toggle theme">
@@ -46,14 +46,14 @@
   </header>
 
   <main class="workspace">
-    <!-- VIEW 1: FLOWS (Separate Focused Flow Graphs) -->
+    <!-- VIEW 1: WORKFLOWS (Branching, Parallel & Guardrail Workflow DAGs) -->
     <section id="view-flows" class="view-panel active" role="tabpanel" aria-labelledby="tab-flows">
       <aside class="left-rail">
         <div class="rail-header">
-          <input type="search" id="flowFilterInput" class="rail-search" placeholder="Filter execution flows..." aria-label="Filter execution flows" />
-          <select id="flowSubsystemSelect" class="rail-select" aria-label="Filter flows by subsystem"></select>
+          <input type="search" id="flowFilterInput" class="rail-search" placeholder="Filter workflows..." aria-label="Filter workflows" />
+          <select id="flowSubsystemSelect" class="rail-select" aria-label="Filter workflows by subsystem"></select>
         </div>
-        <div id="flowList" class="rail-list" role="listbox" aria-label="Execution flows"></div>
+        <div id="flowList" class="rail-list" role="listbox" aria-label="Workflows"></div>
       </aside>
 
       <div class="center-stage">
@@ -61,9 +61,9 @@
           <div class="flow-heading">
             <div class="flow-heading-top">
               <span id="activeFlowSubBadge" class="badge">Subsystem</span>
-              <h2 id="activeFlowTitle" class="stage-title">Select a Flow</h2>
+              <h2 id="activeFlowTitle" class="stage-title">Select a Workflow</h2>
             </div>
-            <p id="activeFlowSummary" class="stage-subtitle">Each flow is isolated into its own clean execution graph.</p>
+            <p id="activeFlowSummary" class="stage-subtitle">Real branching, parallel fan-out, and guardrail workflows synced to live source lines.</p>
           </div>
 
           <div class="stage-controls">
@@ -73,7 +73,7 @@
               <button type="button" id="nextStepBtn" class="ctrl-btn" title="Next step (Right Arrow)">Next ▶</button>
             </div>
             <div class="ctrl-group" role="group" aria-label="Canvas controls">
-              <button type="button" id="orientBtn" class="ctrl-btn" title="Toggle Horizontal / Vertical flow">Layout: LR</button>
+              <button type="button" id="orientBtn" class="ctrl-btn" title="Toggle Top-Down / Left-Right workflow layout">Layout: TB ↕</button>
               <button type="button" id="zoomOutBtn" class="ctrl-btn" aria-label="Zoom out">−</button>
               <button type="button" id="zoomFitBtn" class="ctrl-btn">Fit</button>
               <button type="button" id="zoomInBtn" class="ctrl-btn" aria-label="Zoom in">+</button>
@@ -81,10 +81,23 @@
           </div>
         </div>
 
-        <div id="flowViewport" class="graph-viewport" tabindex="0" aria-label="Interactive flow diagram">
+        <div class="scenario-bar">
+          <div id="scenarioPills" class="scenario-pills" role="tablist" aria-label="Execution scenario paths"></div>
+          <div class="node-legend" aria-label="Node types legend">
+            <span class="legend-chip k-trigger">⚡ Trigger</span>
+            <span class="legend-chip k-decision">◆ Decision</span>
+            <span class="legend-chip k-step">⚙ Action</span>
+            <span class="legend-chip k-store">🗄 Data</span>
+            <span class="legend-chip k-guard">⛔ Guard</span>
+            <span class="legend-chip k-outcome">✓ Result</span>
+          </div>
+        </div>
+
+        <div id="flowViewport" class="graph-viewport" tabindex="0" aria-label="Interactive workflow diagram">
           <div id="flowCanvas" class="graph-canvas">
             <div id="flowSvgLayer" class="svg-layer"></div>
             <div id="flowNodesLayer" class="nodes-layer"></div>
+            <div id="flowLabelsLayer" class="svg-layer labels-layer"></div>
           </div>
         </div>
       </div>
@@ -116,7 +129,7 @@
       <div id="fileReaderStage" class="file-reader-stage"></div>
     </section>
 
-    <!-- SHARED RIGHT INSPECTOR (Code, Symbols, Connected Flows, 1-Click Navigation) -->
+    <!-- SHARED RIGHT INSPECTOR (Code, Symbols, Connected Workflows, 1-Click Navigation) -->
     <aside id="rightInspector" class="right-inspector" aria-label="Module and code inspector">
       <div class="inspector-header">
         <div class="inspector-title-wrap">
@@ -136,7 +149,7 @@
   <div id="searchModal" class="modal-backdrop" hidden>
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Quick search">
       <div class="modal-search-bar">
-        <input type="search" id="globalSearchInput" class="modal-search-input" placeholder="Search files, flows, symbols, or HTTP routes..." autocomplete="off" />
+        <input type="search" id="globalSearchInput" class="modal-search-input" placeholder="Search workflows, files, symbols, or HTTP routes..." autocomplete="off" />
         <button type="button" id="closeSearchBtn" class="ctrl-btn">Esc</button>
       </div>
       <div id="globalSearchResults" class="modal-results"></div>

@@ -1,4 +1,4 @@
-/* TLDRGraph Multi-Flow Visualizer — Zero-CDN Standalone Application */
+/* TLDRGraph Interactive Workflow & Architecture Visualizer — Zero-CDN Standalone App */
 (function () {
   "use strict";
 
@@ -11,11 +11,33 @@
   const flowById = new Map((DATA.flows || []).map((f) => [f.id, f]));
   const liveFileCache = new Map();
 
+  const KIND_META = {
+    trigger:  { icon: "⚡", label: "Trigger",  cls: "k-trigger" },
+    decision: { icon: "◆", label: "Decision", cls: "k-decision" },
+    step:     { icon: "⚙", label: "Action",   cls: "k-step" },
+    store:    { icon: "🗄", label: "Data",     cls: "k-store" },
+    guard:    { icon: "⛔", label: "Guard",    cls: "k-guard" },
+    outcome:  { icon: "✓", label: "Result",   cls: "k-outcome" },
+  };
+
+  const EDGE_STYLE = {
+    yes:      { color: "#10b981", marker: "arrowEmerald", dash: "" },
+    happy:    { color: "#10b981", marker: "arrowEmerald", dash: "" },
+    guard:    { color: "#f43f5e", marker: "arrowRose",    dash: "6 4" },
+    no:       { color: "#f59e0b", marker: "arrowAmber",   dash: "6 4" },
+    retry:    { color: "#f59e0b", marker: "arrowAmber",   dash: "5 4" },
+    parallel: { color: "#38bdf8", marker: "arrowSky",     dash: "" },
+    http:     { color: "#14b8a6", marker: "arrowTeal",    dash: "6 3" },
+    calls:    { color: "#38bdf8", marker: "arrowSky",     dash: "" },
+    next:     { color: "#38bdf8", marker: "arrowSky",     dash: "" },
+  };
+
   const state = {
     view: "flows",
     activeFlowId: (DATA.flows && DATA.flows[0] && DATA.flows[0].id) || null,
-    activeStepIdx: 0,
-    orient: "LR",
+    activeScenarioId: "all",
+    activeStepId: null,
+    orient: "TB",
     flowFilter: "",
     flowSubFilter: "all",
     archScope: (DATA.subsystems || []).length > 1 ? "__overview__" : ((DATA.subsystems[0] && DATA.subsystems[0].id) || "all"),
@@ -29,9 +51,9 @@
     highlightEnd: 0,
     stepNote: "",
     panX: 36,
-    panY: 36,
+    panY: 28,
     scale: 1,
-    canvasW: 1200,
+    canvasW: 900,
     canvasH: 700,
   };
 
@@ -77,7 +99,7 @@
     document.getElementById("repoTitle").textContent = DATA.repo_name || "Repository";
     const st = DATA.stats || {};
     document.getElementById("repoStats").textContent =
-      (st.total_flows || 0) + " separate flows · " +
+      (st.total_flows || 0) + " workflows · " +
       (st.total_subsystems || 0) + " subsystems · " +
       (st.total_modules || 0) + " files · " +
       (st.total_edges || 0) + " links";
@@ -128,7 +150,7 @@
     }
   }
 
-  /* ---------- VIEW 1: FLOWS (Separate Layered DAG per Journey) ---------- */
+  /* ---------- VIEW 1: WORKFLOWS (True Branching Sugiyama DAG + Scenario Paths) ---------- */
   function getFilteredFlows() {
     const q = state.flowFilter.trim().toLowerCase();
     return (DATA.flows || []).filter((f) => {
@@ -143,7 +165,7 @@
     const listEl = document.getElementById("flowList");
     const filtered = getFilteredFlows();
     if (!filtered.length) {
-      listEl.innerHTML = '<p style="padding:14px;color:var(--text-muted)">No matching execution flows.</p>';
+      listEl.innerHTML = '<p style="padding:14px;color:var(--text-muted)">No matching workflows.</p>';
       return;
     }
 
@@ -157,16 +179,16 @@
     const chunks = [];
     bySub.forEach((flows, sid) => {
       const sub = subById.get(sid);
-      chunks.push(
-        '<div class="rail-group-label"><span>' + esc(sub ? sub.name : sid) + "</span><span>" + flows.length + "</span></div>"
-      );
+      chunks.push('<div class="rail-group-label"><span>' + esc(sub ? sub.name : sid) + "</span><span>" + flows.length + "</span></div>");
       flows.forEach((fl) => {
         const active = fl.id === state.activeFlowId ? " active" : "";
+        const scCount = (fl.scenarios || []).length;
+        const metaTxt = scCount > 1 ? scCount + " paths" : fl.steps.length + " nodes";
         chunks.push(
           '<button type="button" class="flow-item' + active + '" data-flow-id="' + esc(fl.id) + '">' +
             '<div class="flow-item-top">' +
               '<span class="flow-item-title">' + esc(fl.title) + "</span>" +
-              '<span class="flow-item-steps">' + fl.steps.length + " steps</span>" +
+              '<span class="flow-item-steps">' + esc(metaTxt) + "</span>" +
             "</div>" +
             '<div class="flow-item-desc">' + esc(fl.summary) + "</div>" +
           "</button>"
@@ -177,30 +199,53 @@
     listEl.querySelectorAll(".flow-item").forEach((el) => {
       el.addEventListener("click", () => {
         state.activeFlowId = el.dataset.flowId;
-        state.activeStepIdx = 0;
+        state.activeScenarioId = "all";
+        state.activeStepId = null;
         renderFlowRail();
         renderActiveFlow(true);
       });
     });
   }
 
+  /* Cycle-safe Sugiyama Layered Layout with Barycenter Ordering & Symmetrical Centering */
   function computeDagLayout(flow, orient) {
     const steps = flow.steps || [];
     const edges = flow.edges || [];
     const idxById = new Map(steps.map((s, i) => [s.id, i]));
-    const rank = new Array(steps.length).fill(0);
 
+    // 1. Identify back-edges (loops/retries) via DFS so ranks remain strictly acyclic
+    const adj = new Map(steps.map((s) => [s.id, []]));
+    edges.forEach((e) => {
+      if (adj.has(e.from) && adj.has(e.to)) adj.get(e.from).push(e);
+    });
+    const backEdgeKeys = new Set();
+    const visiting = new Set();
+    const visited = new Set();
+    function dfs(u) {
+      visiting.add(u);
+      visited.add(u);
+      (adj.get(u) || []).forEach((e) => {
+        if (visiting.has(e.to) || e.kind === "retry") {
+          backEdgeKeys.add(e.from + "->" + e.to);
+        } else if (!visited.has(e.to)) {
+          dfs(e.to);
+        }
+      });
+      visiting.delete(u);
+    }
+    steps.forEach((s) => { if (!visited.has(s.id)) dfs(s.id); });
+
+    // 2. Longest-path rank assignment on forward edges
+    const rank = new Array(steps.length).fill(0);
     for (let pass = 0; pass < steps.length; pass++) {
       edges.forEach((e) => {
+        if (backEdgeKeys.has(e.from + "->" + e.to)) return;
         const u = idxById.get(e.from);
         const v = idxById.get(e.to);
-        if (u != null && v != null && u < v && rank[v] < rank[u] + 1) {
+        if (u != null && v != null && rank[v] < rank[u] + 1) {
           rank[v] = rank[u] + 1;
         }
       });
-    }
-    if (edges.length === 0) {
-      steps.forEach((_, i) => { rank[i] = i; });
     }
 
     const buckets = new Map();
@@ -210,37 +255,114 @@
       buckets.get(r).push(st);
     });
 
-    const cardW = 276;
-    const cardH = 156;
-    const gapMain = orient === "LR" ? 72 : 64;
-    const gapCross = 42;
-    const positions = new Map();
-    let maxX = 380;
-    let maxY = 280;
+    // 3. Barycenter ordering within each rank (places guard exits cleanly on outer right/bottom lane)
+    const parentsOf = new Map(steps.map((s) => [s.id, []]));
+    edges.forEach((e) => {
+      if (!backEdgeKeys.has(e.from + "->" + e.to) && parentsOf.has(e.to)) {
+        parentsOf.get(e.to).push(e.from);
+      }
+    });
 
+    const laneOrder = new Map();
     const orderedRanks = Array.from(buckets.keys()).sort((a, b) => a - b);
-    const wrapCols = orient === "LR" && orderedRanks.length >= 4 && orderedRanks.every((r) => buckets.get(r).length === 1);
+    orderedRanks.forEach((r) => {
+      const list = buckets.get(r);
+      if (r > 0) {
+        list.sort((a, b) => {
+          const pa = parentsOf.get(a.id) || [];
+          const pb = parentsOf.get(b.id) || [];
+          const ba = pa.length ? pa.reduce((s, p) => s + (laneOrder.get(p) ?? 0), 0) / pa.length : idxById.get(a.id);
+          const bb = pb.length ? pb.reduce((s, p) => s + (laneOrder.get(p) ?? 0), 0) / pb.length : idxById.get(b.id);
+          const ga = a.kind === "guard" ? 0.45 : 0;
+          const gb = b.kind === "guard" ? 0.45 : 0;
+          return (ba + ga) - (bb + gb) || idxById.get(a.id) - idxById.get(b.id);
+        });
+      }
+      list.forEach((st, pos) => laneOrder.set(st.id, pos));
+    });
+
+    // 4. Symmetrical coordinate placement (extra left/right gutter for clean bypass & loop arcs)
+    const cardW = 276;
+    const cardH = 152;
+    const gapMain = orient === "TB" ? 104 : 124;
+    const gapCross = orient === "TB" ? 52 : 52;
+    const padStart = 96;
+    const maxCols = Math.max(1, ...orderedRanks.map((r) => buckets.get(r).length));
+    const maxCrossPx = maxCols * cardW + (maxCols - 1) * gapCross;
+    const maxCrossH = maxCols * cardH + (maxCols - 1) * gapCross;
+
+    const positions = new Map();
+    let maxX = 480;
+    let maxY = 360;
 
     orderedRanks.forEach((r) => {
       const col = buckets.get(r);
-      col.forEach((st, laneIdx) => {
-        let x, y;
-        if (wrapCols) {
-          const colsPerRow = orderedRanks.length === 4 ? 2 : 3;
-          const rowIdx = Math.floor(r / colsPerRow);
-          const colIdx = r % colsPerRow;
-          x = 36 + colIdx * (cardW + gapMain);
-          y = 36 + rowIdx * (cardH + 64);
-        } else {
-          x = orient === "LR" ? 36 + r * (cardW + gapMain) : 48 + laneIdx * (cardW + gapCross);
-          y = orient === "LR" ? 40 + laneIdx * (cardH + gapCross) : 36 + r * (cardH + gapMain);
+      if (orient === "TB") {
+        const rowW = col.length * cardW + (col.length - 1) * gapCross;
+        const startX = padStart + Math.round((maxCrossPx - rowW) / 2);
+        const y = 38 + r * (cardH + gapMain);
+        col.forEach((st, i) => {
+          const x = startX + i * (cardW + gapCross);
+          positions.set(st.id, { x, y, w: cardW, h: cardH, rank: r, lane: i, laneCount: col.length });
+          maxX = Math.max(maxX, x + cardW + padStart);
+          maxY = Math.max(maxY, y + cardH + 64);
+        });
+      } else {
+        const colH = col.length * cardH + (col.length - 1) * gapCross;
+        const startY = 72 + Math.round((maxCrossH - colH) / 2);
+        const x = 48 + r * (cardW + gapMain);
+        col.forEach((st, i) => {
+          const y = startY + i * (cardH + gapCross);
+          positions.set(st.id, { x, y, w: cardW, h: cardH, rank: r, lane: i, laneCount: col.length });
+          maxX = Math.max(maxX, x + cardW + 84);
+          maxY = Math.max(maxY, y + cardH + 76);
+        });
+      }
+    });
+
+    return { positions, backEdgeKeys, width: maxX, height: maxY, minLeft: padStart, maxRight: padStart + maxCrossPx };
+  }
+
+  function renderScenarioBar(flow) {
+    const bar = document.getElementById("scenarioPills");
+    const scenarios = flow.scenarios || [];
+    if (!scenarios.length) {
+      bar.innerHTML = '<span class="scenario-label">Execution Graph:</span><span class="sc-pill active">Full Workflow</span>';
+      return;
+    }
+    const pills = [
+      '<span class="scenario-label">Trace Path:</span>',
+      '<button type="button" class="sc-pill' + (state.activeScenarioId === "all" ? " active" : "") + '" data-sc-id="all">All Branches (' + flow.steps.length + ")</button>",
+    ];
+    scenarios.forEach((sc) => {
+      const act = state.activeScenarioId === sc.id ? " active" : "";
+      const kcls = sc.kind === "guard" ? " sc-guard" : (sc.kind === "happy" ? " sc-happy" : "");
+      const prefix = sc.kind === "guard" ? "⛔ " : (sc.kind === "happy" ? "✓ " : "↳ ");
+      pills.push(
+        '<button type="button" class="sc-pill' + kcls + act + '" data-sc-id="' + esc(sc.id) + '">' +
+          esc(prefix + sc.title) +
+        "</button>"
+      );
+    });
+    bar.innerHTML = pills.join("");
+    bar.querySelectorAll("[data-sc-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeScenarioId = btn.dataset.scId;
+        if (state.activeScenarioId !== "all") {
+          const sc = scenarios.find((x) => x.id === state.activeScenarioId);
+          if (sc && sc.steps.length) state.activeStepId = sc.steps[0];
         }
-        positions.set(st.id, { x, y, w: cardW, h: cardH });
-        maxX = Math.max(maxX, x + cardW + 48);
-        maxY = Math.max(maxY, y + cardH + 48);
+        renderActiveFlow(false);
       });
     });
-    return { positions, width: maxX, height: maxY };
+  }
+
+  function currentWalkOrder(flow) {
+    if (state.activeScenarioId !== "all") {
+      const sc = (flow.scenarios || []).find((x) => x.id === state.activeScenarioId);
+      if (sc && sc.steps.length) return sc.steps;
+    }
+    return (flow.steps || []).map((s) => s.id);
   }
 
   function renderActiveFlow(fitAfter) {
@@ -257,28 +379,175 @@
     }
     document.getElementById("activeFlowTitle").textContent = flow.title;
     document.getElementById("activeFlowSummary").textContent = flow.summary;
+    renderScenarioBar(flow);
 
     const steps = flow.steps || [];
-    state.activeStepIdx = Math.max(0, Math.min(state.activeStepIdx, steps.length - 1));
-    document.getElementById("stepCounter").textContent = "Step " + (state.activeStepIdx + 1) + " / " + steps.length;
+    const stepById = new Map(steps.map((s) => [s.id, s]));
+    const walkIds = currentWalkOrder(flow);
+    if (!state.activeStepId || !walkIds.includes(state.activeStepId)) {
+      state.activeStepId = walkIds[0] || (steps[0] && steps[0].id);
+    }
+    const walkIdx = Math.max(0, walkIds.indexOf(state.activeStepId));
+    document.getElementById("stepCounter").textContent = "Step " + (walkIdx + 1) + " / " + walkIds.length;
+
+    const activeScenario = state.activeScenarioId === "all"
+      ? null
+      : (flow.scenarios || []).find((x) => x.id === state.activeScenarioId);
+    const scenarioSet = activeScenario ? new Set(activeScenario.steps) : null;
+    const scenarioEdgeSet = new Set();
+    if (activeScenario) {
+      for (let i = 0; i < activeScenario.steps.length - 1; i++) {
+        scenarioEdgeSet.add(activeScenario.steps[i] + "->" + activeScenario.steps[i + 1]);
+      }
+    }
 
     const layout = computeDagLayout(flow, state.orient);
     state.canvasW = layout.width;
     state.canvasH = layout.height;
 
-    const nodesHtml = steps.map((st, idx) => {
+    // Outgoing index per source so multi-branch decision ports fan out cleanly
+    const outGroups = new Map();
+    (flow.edges || []).forEach((e) => {
+      if (!outGroups.has(e.from)) outGroups.set(e.from, []);
+      outGroups.get(e.from).push(e);
+    });
+    outGroups.forEach((arr) => {
+      arr.sort((a, b) => (layout.positions.get(a.to)?.x ?? 0) - (layout.positions.get(b.to)?.x ?? 0));
+    });
+
+    const svgPaths = [];
+    const svgLabels = [];
+
+    (flow.edges || []).forEach((e) => {
+      const a = layout.positions.get(e.from);
+      const b = layout.positions.get(e.to);
+      if (!a || !b) return;
+
+      const eKey = e.from + "->" + e.to;
+      const isBack = layout.backEdgeKeys.has(eKey);
+      const st = EDGE_STYLE[e.kind] || EDGE_STYLE.calls;
+      const onPath = !scenarioSet || scenarioEdgeSet.has(eKey) || (scenarioSet.has(e.from) && scenarioSet.has(e.to));
+      const opacity = onPath ? "0.95" : "0.16";
+      const width = onPath && activeScenario ? "2.8" : "2.2";
+      const dashAttr = st.dash ? ' stroke-dasharray="' + st.dash + '"' : "";
+
+      const siblings = outGroups.get(e.from) || [e];
+      const sibIdx = siblings.indexOf(e);
+      const sibOffset = siblings.length > 1 ? (sibIdx - (siblings.length - 1) / 2) * 26 : 0;
+
+      let d, mx, my;
+      const rankSpan = (b.rank ?? 0) - (a.rank ?? 0);
+      if (isBack) {
+        if (state.orient === "TB") {
+          const useLeft = a.x <= b.x;
+          if (useLeft) {
+            const lx = Math.max(14, Math.min(a.x, b.x) - 58);
+            const y1 = a.y + a.h / 2;
+            const y2 = b.y + b.h / 2;
+            d = "M" + a.x + "," + y1 + " C" + lx + "," + y1 + " " + lx + "," + y2 + " " + (b.x - 5) + "," + y2;
+            mx = lx + 12;
+            my = Math.round((y1 + y2) / 2);
+          } else {
+            const rx = Math.max(a.x + a.w, b.x + b.w) + 58;
+            const y1 = a.y + a.h / 2;
+            const y2 = b.y + b.h / 2;
+            d = "M" + (a.x + a.w) + "," + y1 + " C" + rx + "," + y1 + " " + rx + "," + y2 + " " + (b.x + b.w + 5) + "," + y2;
+            mx = rx - 12;
+            my = Math.round((y1 + y2) / 2);
+          }
+        } else {
+          const by = Math.max(a.y + a.h, b.y + b.h) + 48;
+          const x1 = a.x + a.w / 2;
+          const x2 = b.x + b.w / 2;
+          d = "M" + x1 + "," + (a.y + a.h) + " C" + x1 + "," + by + " " + x2 + "," + by + " " + x2 + "," + (b.y + b.h + 5);
+          mx = Math.round((x1 + x2) / 2);
+          my = by - 4;
+        }
+      } else if (state.orient === "TB" && rankSpan >= 2) {
+        // Multi-rank bypass curve routed cleanly along outer left/right channel so it never crosses middle cards
+        const goLeft = sibIdx === 0;
+        const channelX = goLeft ? Math.max(20, layout.minLeft - 46) : layout.maxRight + 46;
+        const x1 = goLeft ? a.x + 28 : a.x + a.w - 28;
+        const y1 = a.y + a.h;
+        const x2 = goLeft ? b.x + 28 : b.x + b.w - 28;
+        const y2 = b.y - 6;
+        d = "M" + x1 + "," + y1 + " C" + channelX + "," + (y1 + 48) + " " + channelX + "," + (y2 - 48) + " " + x2 + "," + y2;
+        mx = Math.round(channelX * 0.72 + ((x1 + x2) / 2) * 0.28);
+        my = Math.round((y1 + y2) / 2);
+      } else if (state.orient === "TB") {
+        const x1 = a.x + a.w / 2 + sibOffset;
+        const y1 = a.y + a.h;
+        const x2 = b.x + b.w / 2;
+        const y2 = b.y - 6;
+        const dy = Math.max(38, Math.abs(y2 - y1) * 0.48);
+        d = "M" + x1 + "," + y1 + " C" + x1 + "," + (y1 + dy) + " " + x2 + "," + (y2 - dy) + " " + x2 + "," + y2;
+        mx = Math.round(x1 * 0.44 + x2 * 0.56);
+        my = Math.round(y1 + (y2 - y1) * (siblings.length > 1 ? (0.40 + (sibIdx % 2) * 0.22) : 0.50));
+      } else {
+        const x1 = a.x + a.w;
+        const y1 = a.y + a.h / 2 + sibOffset;
+        const x2 = b.x - 6;
+        const y2 = b.y + b.h / 2;
+        const dx = Math.max(44, Math.abs(x2 - x1) * 0.48);
+        d = "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 + " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2;
+        mx = Math.round((x1 + x2) / 2);
+        my = Math.round(y1 * 0.46 + y2 * 0.54);
+      }
+
+      svgPaths.push(
+        '<path d="' + d + '" fill="none" stroke="' + st.color + '" stroke-width="' + width + '" stroke-opacity="' + opacity + '"' +
+        dashAttr + ' marker-end="url(#' + st.marker + ')" />'
+      );
+
+      if (e.label) {
+        const txt = String(e.label);
+        const pillW = Math.max(46, txt.length * 6.4 + 18);
+        svgLabels.push(
+          '<g opacity="' + opacity + '">' +
+            '<rect x="' + (mx - pillW / 2) + '" y="' + (my - 10) + '" width="' + pillW + '" height="20" rx="10" ' +
+              'fill="var(--bg-surface)" stroke="' + st.color + '" stroke-width="1.2" />' +
+            '<text x="' + mx + '" y="' + (my + 3.5) + '" text-anchor="middle" fill="var(--text-primary)" font-size="10.5" font-weight="600">' +
+              esc(txt) +
+            "</text>" +
+          "</g>"
+        );
+      }
+    });
+
+    document.getElementById("flowSvgLayer").innerHTML =
+      '<svg width="' + layout.width + '" height="' + layout.height + '">' +
+        "<defs>" +
+          markerDef("arrowSky", "#38bdf8") +
+          markerDef("arrowEmerald", "#10b981") +
+          markerDef("arrowAmber", "#f59e0b") +
+          markerDef("arrowRose", "#f43f5e") +
+          markerDef("arrowTeal", "#14b8a6") +
+        "</defs>" +
+        svgPaths.join("") +
+      "</svg>";
+    document.getElementById("flowLabelsLayer").innerHTML =
+      '<svg width="' + layout.width + '" height="' + layout.height + '">' +
+        svgLabels.join("") +
+      "</svg>";
+
+    const nodesHtml = steps.map((st) => {
       const pos = layout.positions.get(st.id);
+      const km = KIND_META[st.kind] || KIND_META.step;
       const lyr = layerById.get(st.layer_id) || { name: st.layer || "Layer", color: "#38bdf8", bg: "rgba(56,189,248,0.12)" };
-      const isAct = idx === state.activeStepIdx ? " active" : "";
+      const isAct = st.id === state.activeStepId ? " active" : "";
+      const offSc = scenarioSet && !scenarioSet.has(st.id) ? " off-scenario" : "";
       const locLabel = basename(st.file) + (st.line_start ? ":" + st.line_start : "");
+      const seqNum = activeScenario && scenarioSet.has(st.id)
+        ? (activeScenario.steps.indexOf(st.id) + 1) + ". "
+        : "";
       return (
-        '<div class="step-card' + isAct + '" tabindex="0" data-step-idx="' + idx + '" ' +
+        '<div class="step-card kind-' + esc(st.kind || "step") + isAct + offSc + '" tabindex="0" data-step-id="' + esc(st.id) + '" ' +
         'style="left:' + pos.x + "px;top:" + pos.y + 'px">' +
           '<div class="step-card-header">' +
-            '<span class="step-num">' + st.step_number + "</span>" +
+            '<span class="kind-pill ' + km.cls + '">' + km.icon + " " + km.label + "</span>" +
             '<span class="layer-tag" style="background:' + lyr.bg + ";color:" + lyr.color + '">' + esc(lyr.name) + "</span>" +
           "</div>" +
-          '<div class="step-card-title">' + esc(st.title) + "</div>" +
+          '<div class="step-card-title">' + esc(seqNum + st.title) + "</div>" +
           '<div class="step-card-sym mono">' + esc(st.symbol) + "</div>" +
           '<div class="step-card-summary">' + esc(st.summary) + "</div>" +
           '<div class="step-file-chip mono" title="' + esc(st.file) + '">' +
@@ -288,51 +557,13 @@
       );
     }).join("");
 
-    const edgePaths = (flow.edges || []).map((e) => {
-      const a = layout.positions.get(e.from);
-      const b = layout.positions.get(e.to);
-      if (!a || !b) return "";
-      let x1, y1, x2, y2, d;
-      if (state.orient === "LR" && Math.abs(a.y - b.y) < 20) {
-        x1 = a.x + a.w;
-        y1 = a.y + a.h / 2;
-        x2 = b.x - 6;
-        y2 = b.y + b.h / 2;
-        const dx = Math.max(40, Math.abs(x2 - x1) * 0.45);
-        d = "M" + x1 + "," + y1 + " C" + (x1 + dx) + "," + y1 + " " + (x2 - dx) + "," + y2 + " " + x2 + "," + y2;
-      } else {
-        x1 = a.x + a.w / 2;
-        y1 = a.y + a.h;
-        x2 = b.x + b.w / 2;
-        y2 = b.y - 6;
-        const dy = Math.max(28, Math.abs(y2 - y1) * 0.5);
-        d = "M" + x1 + "," + y1 + " C" + x1 + "," + (y1 + dy) + " " + x2 + "," + (y2 - dy) + " " + x2 + "," + y2;
-      }
-      const mx = (x1 + x2) / 2;
-      const my = (y1 + y2) / 2 - 7;
-      const stroke = e.kind === "http" ? "#10b981" : "#38bdf8";
-      const dash = e.kind === "http" ? ' stroke-dasharray="6 4"' : "";
-      const lbl = e.label
-        ? '<text x="' + mx + '" y="' + my + '" text-anchor="middle" fill="var(--text-secondary)" font-size="11" font-weight="600">' + esc(e.label) + "</text>"
-        : "";
-      return '<path d="' + d + '" fill="none" stroke="' + stroke + '" stroke-width="2.2"' + dash + ' marker-end="url(#arrowHead)" />' + lbl;
-    }).join("");
-
-    document.getElementById("flowSvgLayer").innerHTML =
-      '<svg width="' + layout.width + '" height="' + layout.height + '">' +
-        '<defs><marker id="arrowHead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">' +
-          '<path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />' +
-        "</marker></defs>" +
-        edgePaths +
-      "</svg>";
-
     const nodesLayer = document.getElementById("flowNodesLayer");
     nodesLayer.style.width = layout.width + "px";
     nodesLayer.style.height = layout.height + "px";
     nodesLayer.innerHTML = nodesHtml;
 
     nodesLayer.querySelectorAll(".step-card").forEach((card) => {
-      const activate = () => selectFlowStep(Number(card.dataset.stepIdx));
+      const activate = () => selectStepById(card.dataset.stepId);
       card.addEventListener("click", activate);
       card.addEventListener("keydown", (ev) => {
         if (ev.key === "Enter" || ev.key === " ") {
@@ -342,24 +573,47 @@
       });
     });
 
-    if (fitAfter) fitFlowCanvas();
-    const curStep = steps[state.activeStepIdx];
+    if (fitAfter) fitFlowCanvas(true);
+    const curStep = stepById.get(state.activeStepId) || steps[0];
     if (curStep) {
-      inspectModule(curStep.file, curStep.line_start, curStep.line_end, "Step " + curStep.step_number + ": " + curStep.summary);
+      inspectModule(curStep.file, curStep.line_start, curStep.line_end, curStep.title + " — " + curStep.summary);
     }
   }
 
-  function selectFlowStep(idx) {
+  function markerDef(id, color) {
+    return (
+      '<marker id="' + id + '" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">' +
+        '<path d="M 0 1 L 10 5 L 0 9 z" fill="' + color + '" />' +
+      "</marker>"
+    );
+  }
+
+  function selectStepById(stepId) {
     const flow = flowById.get(state.activeFlowId);
-    if (!flow || !flow.steps[idx]) return;
-    state.activeStepIdx = idx;
-    document.getElementById("stepCounter").textContent = "Step " + (idx + 1) + " / " + flow.steps.length;
+    if (!flow) return;
+    const st = (flow.steps || []).find((s) => s.id === stepId);
+    if (!st) return;
+    state.activeStepId = st.id;
+    const walkIds = currentWalkOrder(flow);
+    const idx = walkIds.indexOf(st.id);
+    if (idx >= 0) {
+      document.getElementById("stepCounter").textContent = "Step " + (idx + 1) + " / " + walkIds.length;
+    }
     document.querySelectorAll("#flowNodesLayer .step-card").forEach((el) => {
-      el.classList.toggle("active", Number(el.dataset.stepIdx) === idx);
+      el.classList.toggle("active", el.dataset.stepId === st.id);
     });
-    const st = flow.steps[idx];
     document.getElementById("rightInspector").classList.remove("collapsed");
-    inspectModule(st.file, st.line_start, st.line_end, "Step " + st.step_number + " (" + st.title + "): " + st.summary);
+    inspectModule(st.file, st.line_start, st.line_end, st.title + " — " + st.summary);
+  }
+
+  function stepDelta(delta) {
+    const flow = flowById.get(state.activeFlowId);
+    if (!flow) return;
+    const walkIds = currentWalkOrder(flow);
+    if (!walkIds.length) return;
+    const cur = Math.max(0, walkIds.indexOf(state.activeStepId));
+    const next = Math.max(0, Math.min(walkIds.length - 1, cur + delta));
+    selectStepById(walkIds[next]);
   }
 
   function applyTransform() {
@@ -367,15 +621,27 @@
     canvas.style.transform = "translate(" + state.panX + "px," + state.panY + "px) scale(" + state.scale + ")";
   }
 
-  function fitFlowCanvas() {
+  function fitFlowCanvas(fitWholeGraph) {
     const vp = document.getElementById("flowViewport");
-    const vw = vp.clientWidth || 800;
-    const vh = vp.clientHeight || 520;
-    const sx = (vw - 48) / Math.max(state.canvasW, 300);
-    const sy = (vh - 48) / Math.max(state.canvasH, 240);
-    state.scale = Math.max(0.45, Math.min(1.08, Math.min(sx, sy)));
-    state.panX = Math.max(20, Math.round((vw - state.canvasW * state.scale) / 2));
-    state.panY = Math.max(20, Math.round((vh - state.canvasH * state.scale) / 2));
+    const vw = vp.clientWidth || 820;
+    const vh = vp.clientHeight || 560;
+    const sx = (vw - 36) / Math.max(state.canvasW, 320);
+    const sy = (vh - 36) / Math.max(state.canvasH, 300);
+    if (fitWholeGraph) {
+      state.scale = Math.max(0.42, Math.min(1.0, Math.min(sx, sy)));
+      state.panX = Math.max(14, Math.round((vw - state.canvasW * state.scale) / 2));
+      state.panY = Math.max(14, Math.round((vh - state.canvasH * state.scale) / 2));
+    } else if (state.orient === "TB") {
+      state.scale = Math.max(0.68, Math.min(0.98, Math.max(Math.min(sx, sy), Math.min(sx, 0.90))));
+      state.panX = Math.max(16, Math.round((vw - state.canvasW * state.scale) / 2));
+      state.panY = state.canvasH * state.scale <= vh - 24
+        ? Math.max(18, Math.round((vh - state.canvasH * state.scale) / 2))
+        : 20;
+    } else {
+      state.scale = Math.max(0.55, Math.min(1.0, Math.min(sx, sy)));
+      state.panX = 24;
+      state.panY = Math.max(18, Math.round((vh - state.canvasH * state.scale) / 2));
+    }
     applyTransform();
   }
 
@@ -402,32 +668,35 @@
       dragging = false;
       vp.classList.remove("dragging");
     });
+    // Trackpad two-finger scroll pans smoothly; pinch / Cmd+scroll zooms!
     vp.addEventListener("wheel", (e) => {
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.09 : 0.91;
-      state.scale = Math.max(0.32, Math.min(2.2, state.scale * factor));
+      if (e.ctrlKey || e.metaKey) {
+        const factor = e.deltaY < 0 ? 1.08 : 0.92;
+        state.scale = Math.max(0.35, Math.min(2.2, state.scale * factor));
+      } else {
+        state.panX -= e.deltaX;
+        state.panY -= e.deltaY;
+      }
       applyTransform();
     }, { passive: false });
 
     document.getElementById("zoomInBtn").addEventListener("click", () => {
-      state.scale = Math.min(2.2, state.scale * 1.18);
+      state.scale = Math.min(2.2, state.scale * 1.16);
       applyTransform();
     });
     document.getElementById("zoomOutBtn").addEventListener("click", () => {
-      state.scale = Math.max(0.32, state.scale * 0.84);
+      state.scale = Math.max(0.35, state.scale * 0.85);
       applyTransform();
     });
-    document.getElementById("zoomFitBtn").addEventListener("click", fitFlowCanvas);
+    document.getElementById("zoomFitBtn").addEventListener("click", () => fitFlowCanvas(true));
     document.getElementById("orientBtn").addEventListener("click", (e) => {
-      state.orient = state.orient === "LR" ? "TB" : "LR";
-      e.currentTarget.textContent = "Layout: " + state.orient;
+      state.orient = state.orient === "TB" ? "LR" : "TB";
+      e.currentTarget.textContent = state.orient === "TB" ? "Layout: TB ↕" : "Layout: LR ↔";
       renderActiveFlow(true);
     });
-    document.getElementById("prevStepBtn").addEventListener("click", () => selectFlowStep(Math.max(0, state.activeStepIdx - 1)));
-    document.getElementById("nextStepBtn").addEventListener("click", () => {
-      const fl = flowById.get(state.activeFlowId);
-      if (fl) selectFlowStep(Math.min(fl.steps.length - 1, state.activeStepIdx + 1));
-    });
+    document.getElementById("prevStepBtn").addEventListener("click", () => stepDelta(-1));
+    document.getElementById("nextStepBtn").addEventListener("click", () => stepDelta(1));
   }
 
   /* ---------- VIEW 2: ARCHITECTURE (Subsystem Overview + Scoped Swimlanes) ---------- */
@@ -469,7 +738,7 @@
           '<button type="button" class="subsystem-card" data-sub-drill="' + esc(s.id) + '">' +
             '<span class="badge" style="border-color:' + s.color + ";color:" + s.color + '">' +
               s.module_count + (s.module_count === 1 ? " file · " : " files · ") +
-              s.flow_count + (s.flow_count === 1 ? " flow" : " flows") +
+              s.flow_count + (s.flow_count === 1 ? " workflow" : " workflows") +
             "</span>" +
             "<h3>" + esc(s.name) + "</h3>" +
             "<p>" + esc(s.description || "Click to inspect layered modules and dependencies.") + "</p>" +
@@ -702,7 +971,7 @@
 
     return (
       '<div style="display:flex;flex-direction:column;gap:12px;margin-bottom:12px">' +
-        (flowBtns ? '<div><div class="insp-section-title">Participates in Flows</div><div class="pill-list">' + flowBtns + "</div></div>" : "") +
+        (flowBtns ? '<div><div class="insp-section-title">Participates in Workflows</div><div class="pill-list">' + flowBtns + "</div></div>" : "") +
         (symBtns ? '<div><div class="insp-section-title">Symbols (Click to Jump Line)</div><div class="pill-list">' + symBtns + "</div></div>" : "") +
         (outBtns ? '<div><div class="insp-section-title">Calls / Imports</div><div class="pill-list">' + outBtns + "</div></div>" : "") +
         (inBtns ? '<div><div class="insp-section-title">Imported / Called By</div><div class="pill-list">' + inBtns + "</div></div>" : "") +
@@ -714,9 +983,10 @@
     container.querySelectorAll("[data-jump-flow]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.activeFlowId = btn.dataset.jumpFlow;
+        state.activeScenarioId = "all";
         const fl = flowById.get(state.activeFlowId);
-        const idx = fl ? fl.steps.findIndex((s) => s.file === state.selectedFile) : 0;
-        state.activeStepIdx = idx >= 0 ? idx : 0;
+        const st = fl ? fl.steps.find((s) => s.file === state.selectedFile) : null;
+        state.activeStepId = st ? st.id : null;
         switchView("flows");
       });
     });
@@ -813,7 +1083,7 @@
       const hits = [];
       (DATA.flows || []).forEach((fl) => {
         if (!q || (fl.title + " " + fl.summary).toLowerCase().includes(q)) {
-          hits.push({ kind: "Flow", label: fl.title, sub: fl.steps.length + " steps · " + fl.subsystem_id, flowId: fl.id });
+          hits.push({ kind: "Workflow", label: fl.title, sub: fl.steps.length + " nodes · " + fl.subsystem_id, flowId: fl.id });
         }
       });
       (DATA.modules || []).forEach((m) => {
@@ -837,7 +1107,8 @@
           closeModal();
           if (item.flowId) {
             state.activeFlowId = item.flowId;
-            state.activeStepIdx = 0;
+            state.activeScenarioId = "all";
+            state.activeStepId = null;
             switchView("flows");
           } else if (item.file) {
             state.selectedFile = item.file;
@@ -866,8 +1137,8 @@
       } else if (e.key === "Escape" && !modal.hidden) {
         closeModal();
       } else if (!typing && modal.hidden && state.view === "flows") {
-        if (e.key === "ArrowRight") selectFlowStep(state.activeStepIdx + 1);
-        if (e.key === "ArrowLeft") selectFlowStep(Math.max(0, state.activeStepIdx - 1));
+        if (e.key === "ArrowRight") stepDelta(1);
+        if (e.key === "ArrowLeft") stepDelta(-1);
       }
     });
   }

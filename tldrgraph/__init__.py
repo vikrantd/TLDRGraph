@@ -4,7 +4,7 @@ TLDRGraph: Fast Hybrid Code File Search & Readable Multi-Flow Architecture Graph
 
 from __future__ import annotations
 
-__version__ = "0.3.0"
+__version__ = "0.3.1"
 
 from . import paths as paths  # noqa: F401
 from .embedder import LocalEmbedder  # noqa: F401
